@@ -25,13 +25,17 @@ restarting the container clears pending messages and dedupe history.
 ## Ingest endpoint
 
 `POST /messages` accepts the plugin's JSON array, containing up to 30 entries.
-Each entry must include `id`, `timestamp`, `chatType`, `chatName`, `sender`, and
-`message`. Only `chatType: "CLAN"` is accepted. Timestamps must include a
-timezone. Batches containing any other chat type are rejected whole.
+Each entry must include `timestamp`, `chatType`, `chatName`, `sender`, and
+`message`. The plugin's `id` field is ignored. Only `chatType: "CLAN"` is
+accepted. Timestamps must include a timezone. Batches containing any other chat
+type are rejected whole.
 
-Successful requests return HTTP 202 with the count of newly buffered messages.
-Repeated IDs are ignored. Invalid requests return HTTP 400, invalid tokens
-return HTTP 401, and full in-memory buffers return HTTP 503.
+Successful requests return HTTP 202 with the count of newly buffered messages
+and new client reports that increased confidence. Deduplication fingerprints use
+normalized author and message content; plugin IDs and timestamps are ignored.
+Matching messages are suppressed while pending and after delivery until the next
+successful flush. Invalid requests return HTTP 400, invalid tokens return HTTP
+401, and full in-memory buffers return HTTP 503.
 
 ## Discord delivery
 
@@ -64,9 +68,7 @@ Discord's 2,000-character limit. Mention parsing is disabled.
 | `DISCORD_WEBHOOK_URL`    | Required  | Discord incoming webhook URL                  |
 | `CHAT_NAME`              | Required  | Exact clan chat name accepted from clients (case-insensitive) |
 | `FLUSH_INTERVAL_SECONDS` | `30`      | Webhook flush interval                        |
-| `DEDUPE_TTL_SECONDS`     | `600`     | How long message IDs remain deduplicated      |
 | `MAX_PENDING_MESSAGES`   | `20000`   | Maximum buffered chat lines                   |
-| `MAX_DEDUPE_IDS`         | `100000`  | Maximum remembered message IDs                |
 
 ## Makefile
 
@@ -79,14 +81,6 @@ Discord's 2,000-character limit. Mention parsing is disabled.
 | `make rmi-dev` / `make rmi-prod`     | Remove local development or production image               |
 | `make update-deps`                   | Upgrade lockfile and rebuild development image             |
 | `make clean`                         | Stop project containers and remove project images          |
-
-## CI and image publishing
-
-Pull requests run unit tests, lockfile validation, and formatting checks. Pushes
-to `main` run the same checks, then publish the production image to GitHub
-Container Registry as `X.Y.Z` and `latest`, using the version in `pyproject.toml`.
-After publishing, CI creates an annotated `vX.Y.Z` Git tag when the package
-version is newer than the latest tag. Bump the project version before release.
 
 ## Tests and formatting
 
