@@ -10,6 +10,7 @@ RUNELITE_COLOR_TAG_PATTERN = re.compile(r"</?col(?:=[0-9a-f]+)?>", re.IGNORECASE
 RUNELITE_INTEGER_TAG_PATTERN = re.compile(
     r"<int_(?P<index>\d+)(?:=(?P<value>-?\d+)|:spacer)>"
 )
+COMBAT_ACHIEVEMENT_ID_PATTERN = re.compile(r"^CA_ID:\d+\|")
 DISCORD_MARKDOWN_CHARACTERS = frozenset(r"\`*_[]()#|<>~")
 
 
@@ -76,6 +77,7 @@ class ChatMessage:
         message = payload.get("message")
         if not isinstance(message, str):
             raise ValueError("message must be a string")
+        message = COMBAT_ACHIEVEMENT_ID_PATTERN.sub("", message, count=1)
         message = RUNELITE_COLOR_TAG_PATTERN.sub("", message)
         message = _format_runelite_integer_tags(message)
         if RUNELITE_IMAGE_TAG_PATTERN.search(message):

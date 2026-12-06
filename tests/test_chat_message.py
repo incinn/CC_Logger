@@ -125,6 +125,19 @@ class TestChatMessage(unittest.TestCase):
             "(1,126,104 coins) from Duke Sucellus.",
         )
 
+    def test_removes_leading_combat_achievement_id(self) -> None:
+        payload = make_payload()
+        payload["message"] = (
+            "CA_ID:520|Bizoro has completed a grandmaster combat task: Mirror Image"
+        )
+
+        message = ChatMessage.from_payload(payload)
+
+        self.assertEqual(
+            message.message,
+            "Bizoro has completed a grandmaster combat task: Mirror Image",
+        )
+
     def test_rejects_line_that_cannot_fit_webhook_prefix(self) -> None:
         payload = make_payload()
         payload["message"] = "x" * 1968
