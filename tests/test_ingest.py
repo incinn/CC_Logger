@@ -97,7 +97,7 @@ class TestMessageEndpoint(unittest.IsolatedAsyncioTestCase):
         self.assertIn("chat=IronForged", output)
         self.assertIn("clients=2", output)
         self.assertIn("flush interval 3600.0s", output)
-        self.assertIn("dedupe TTL 600.0s", output)
+        self.assertIn("aggregation window 2.0s", output)
         self.assertIn("max pending 20000", output)
 
     async def test_sends_offline_status_on_shutdown(self) -> None:
@@ -267,7 +267,7 @@ class TestMessageEndpoint(unittest.IsolatedAsyncioTestCase):
         self.assertIn("client=Bob", logs.output[0])
         self.assertNotIn("bob-token", logs.output[0])
 
-    async def test_same_message_id_from_second_client_increases_confidence(
+    async def test_same_content_from_second_client_increases_confidence(
         self,
     ) -> None:
         payload = {
@@ -366,7 +366,7 @@ class TestMessageEndpoint(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status, 503)
         self.assertIn("client=Alice", logs.output[0])
-        self.assertIn("pending=0/20000 dedupe_ids=0/100000", logs.output[0])
+        self.assertIn("pending=0/20000 recent_fingerprints=0", logs.output[0])
 
     async def test_rejects_mixed_batch_without_buffering_clan_messages(self) -> None:
         with self.assertLogs("cc_logger.ingest", level="WARNING"):
