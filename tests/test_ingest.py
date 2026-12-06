@@ -219,6 +219,54 @@ class TestMessageEndpoint(unittest.IsolatedAsyncioTestCase):
             "received=1 buffered=1 merged=0 ignored=0 pending=1", logs.output[0]
         )
 
+    async def test_ignores_clan_channel_instruction_system_message(self) -> None:
+        response = await self.client.post(
+            "/messages",
+            headers={"Authorization": "test-token"},
+            json=[
+                {
+                    "id": 123,
+                    "timestamp": "2021-01-01T00:00:00Z",
+                    "chatType": "CLAN",
+                    "chatName": "IronForged",
+                    "sender": "ironforged",
+                    "message": "To talk in your clan's channel, start each line of chat with // or /c.",
+                }
+            ],
+        )
+
+        self.assertEqual(response.status, 202)
+        self.assertEqual(await response.json(), {"accepted": 0})
+        self.assertEqual(self.app[STATE_KEY].buffer.pending_count, 0)
+
+    async def test_keeps_other_system_messages_and_player_messages(self) -> None:
+        response = await self.client.post(
+            "/messages",
+            headers={"Authorization": "test-token"},
+            json=[
+                {
+                    "id": 123,
+                    "timestamp": "2021-01-01T00:00:00Z",
+                    "chatType": "CLAN",
+                    "chatName": "IronForged",
+                    "sender": "IronForged",
+                    "message": "A player has joined the clan.",
+                },
+                {
+                    "id": 124,
+                    "timestamp": "2021-01-01T00:00:01Z",
+                    "chatType": "CLAN",
+                    "chatName": "IronForged",
+                    "sender": "Player",
+                    "message": "To talk in your clan's channel, start each line of chat with // or /c.",
+                },
+            ],
+        )
+
+        self.assertEqual(response.status, 202)
+        self.assertEqual(await response.json(), {"accepted": 2})
+        self.assertEqual(self.app[STATE_KEY].buffer.pending_count, 2)
+
     async def test_debug_logs_batch_metadata_without_payload_or_auth_token(
         self,
     ) -> None:
