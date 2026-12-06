@@ -48,12 +48,12 @@ async def send_status(state: RuntimeState, message: str) -> bool:
     return True
 
 
-async def flush_pending(state: RuntimeState) -> FlushResult:
+async def flush_pending(state: RuntimeState, *, force: bool = False) -> FlushResult:
     async with state.flush_lock:
         started_at = time.monotonic()
         delivered = 0
         chunks = 0
-        state.buffer.start_flush()
+        state.buffer.start_flush(force=force)
         try:
             while state.buffer.flush_remaining:
                 chunk = state.buffer.peek_chunk(
@@ -172,7 +172,10 @@ async def flush_loop(state: RuntimeState) -> None:
                     failure_count,
                 )
             failure_count = 0
-            next_delay = interval
+            next_ready_in = state.buffer.seconds_until_next_ready()
+            next_delay = (
+                interval if next_ready_in is None else min(interval, next_ready_in)
+            )
         else:
             failure_count += 1
             next_delay = _retry_delay(

@@ -4,6 +4,8 @@ import hashlib
 from itertools import islice
 import json
 import logging
+import math
+import time
 import unicodedata
 
 from cc_logger.chat_message import (
@@ -20,17 +22,31 @@ class _BufferedMessage:
     message: ChatMessage
     fingerprint: str
     clients: set[str]
+    received_at: float
 
     def format_discord(self) -> str:
         return self.message.format_discord(confidence=len(self.clients))
 
 
 class ChatBuffer:
-    def __init__(self, *, max_pending_messages: int = 20_000) -> None:
+    def __init__(
+        self,
+        *,
+        max_pending_messages: int = 20_000,
+        message_aggregation_window_seconds: float = 2,
+    ) -> None:
         if max_pending_messages < 1:
             raise ValueError("max_pending_messages must be greater than zero")
+        if (
+            not math.isfinite(message_aggregation_window_seconds)
+            or message_aggregation_window_seconds < 0
+        ):
+            raise ValueError(
+                "message_aggregation_window_seconds must be zero or greater"
+            )
 
         self._max_pending_messages = max_pending_messages
+        self._message_aggregation_window_seconds = message_aggregation_window_seconds
         self._pending: deque[_BufferedMessage] = deque()
         self._pending_by_fingerprint: dict[str, _BufferedMessage] = {}
         self._recently_flushed: set[str] = set()
@@ -55,7 +71,9 @@ class ChatBuffer:
         messages: list[ChatMessage],
         *,
         client_name: str,
+        now: float | None = None,
     ) -> int | None:
+        received_at = time.monotonic() if now is None else now
         normalized_client_name = client_name.casefold()
         new_records: list[_BufferedMessage] = []
         new_records_by_fingerprint: dict[str, _BufferedMessage] = {}
@@ -93,6 +111,7 @@ class ChatBuffer:
                 message=message,
                 fingerprint=fingerprint,
                 clients={normalized_client_name},
+                received_at=received_at,
             )
             new_records.append(buffered_message)
             new_records_by_fingerprint[fingerprint] = buffered_message
@@ -137,10 +156,32 @@ class ChatBuffer:
         )
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
-    def start_flush(self) -> int:
+    def ready_count(self, now: float | None = None) -> int:
+        current_time = time.monotonic() if now is None else now
+        ready = 0
+        for message in self._pending:
+            if (
+                message.received_at + self._message_aggregation_window_seconds
+                > current_time
+            ):
+                break
+            ready += 1
+        return ready
+
+    def seconds_until_next_ready(self, now: float | None = None) -> float | None:
+        if not self._pending:
+            return None
+        current_time = time.monotonic() if now is None else now
+        first_message = self._pending[0]
+        ready_at = first_message.received_at + self._message_aggregation_window_seconds
+        return max(0, ready_at - current_time)
+
+    def start_flush(self, now: float | None = None, *, force: bool = False) -> int:
         if self._flush_remaining is not None:
             raise RuntimeError("A flush is already active")
-        self._flush_remaining = len(self._pending)
+        self._flush_remaining = (
+            len(self._pending) if force else self.ready_count(now=now)
+        )
         self._flush_delivered.clear()
         self._in_flight.clear()
         return self._flush_remaining

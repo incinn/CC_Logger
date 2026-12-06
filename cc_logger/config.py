@@ -14,6 +14,7 @@ class Config:
     discord_webhook_url: str
     chat_name: str
     flush_interval_seconds: float = 30
+    message_aggregation_window_seconds: float = 2
     max_pending_messages: int = 20_000
 
     def __post_init__(self) -> None:
@@ -48,6 +49,13 @@ class Config:
             or self.flush_interval_seconds <= 0
         ):
             raise ValueError("flush_interval_seconds must be greater than zero")
+        if (
+            not isfinite(self.message_aggregation_window_seconds)
+            or self.message_aggregation_window_seconds < 0
+        ):
+            raise ValueError(
+                "message_aggregation_window_seconds must be zero or greater"
+            )
         if self.max_pending_messages < 1:
             raise ValueError("max_pending_messages must be greater than zero")
 
@@ -92,6 +100,9 @@ class Config:
             chat_name=chat_name,
             flush_interval_seconds=float(
                 os.environ.get("FLUSH_INTERVAL_SECONDS", "30")
+            ),
+            message_aggregation_window_seconds=float(
+                os.environ.get("MESSAGE_AGGREGATION_WINDOW_SECONDS", "2")
             ),
             max_pending_messages=int(os.environ.get("MAX_PENDING_MESSAGES", "20000")),
         )

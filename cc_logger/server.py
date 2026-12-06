@@ -25,18 +25,24 @@ async def _start_app(app: web.Application) -> None:
     config = app[CONFIG_KEY]
     logger.info(
         "Starting CC Logger v%s on %s:%d (chat=%s, clients=%d, flush interval %.1fs, "
-        "max pending %d)",
+        "aggregation window %.1fs, max pending %d)",
         version("cc-logger"),
         config.host,
         config.port,
         config.chat_name,
         len(config.auth_tokens),
         config.flush_interval_seconds,
+        config.message_aggregation_window_seconds,
         config.max_pending_messages,
     )
     state = RuntimeState(
         config=config,
-        buffer=ChatBuffer(max_pending_messages=config.max_pending_messages),
+        buffer=ChatBuffer(
+            max_pending_messages=config.max_pending_messages,
+            message_aggregation_window_seconds=(
+                config.message_aggregation_window_seconds
+            ),
+        ),
         session=ClientSession(timeout=ClientTimeout(total=10)),
         flush_lock=asyncio.Lock(),
     )
@@ -54,7 +60,7 @@ async def _stop_app(app: web.Application) -> None:
         state.flush_task.cancel()
         await asyncio.gather(state.flush_task, return_exceptions=True)
     try:
-        result = await flush_pending(state)
+        result = await flush_pending(state, force=True)
         if not result.success:
             logger.error(
                 "Final flush failed during shutdown; %d messages will be lost",

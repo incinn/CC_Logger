@@ -32,10 +32,12 @@ type are rejected whole.
 
 Successful requests return HTTP 202 with the count of newly buffered messages
 and new client reports that increased confidence. Deduplication fingerprints use
-normalized author and message content; plugin IDs and timestamps are ignored.
+normalized author and message content, plugin IDs and timestamps are ignored.
 Matching messages are suppressed while pending and after delivery until the next
-successful flush. Invalid requests return HTTP 400, invalid tokens return HTTP
-401, and full in-memory buffers return HTTP 503.
+successful flush. Each message waits for the aggregation window from its first
+server receipt before it can be sent, allowing client reports to raise
+confidence. Timestamps remain required for display. Invalid requests return HTTP
+400, invalid tokens return HTTP 401, and full in-memory buffers return HTTP 503.
 
 ## Discord delivery
 
@@ -45,9 +47,9 @@ Each message is formatted as:
 <t:UNIX:t> [confidence] **sender**: message
 ```
 
-Discord renders `<t:UNIX:t>` as localized time in each viewer's timezone.
-The confidence count shows how many clients reported the message. System
-messages (collection log, rare drops, etc.) omit the sender:
+Discord renders `<t:UNIX:t>` as localized time in each viewer's timezone. The
+confidence count shows how many clients reported the message. System messages
+(collection log, rare drops, etc.) omit the sender:
 
 ```text
 -# <t:UNIX:t> [confidence] message
@@ -59,16 +61,17 @@ Discord's 2,000-character limit. Mention parsing is disabled.
 
 ## Configuration
 
-| Variable                 | Default   | Purpose                                       |
-| ------------------------ | --------- | --------------------------------------------- |
-| `HOST`                   | `0.0.0.0` | HTTP bind address                             |
-| `PORT`                   | `8080`    | HTTP port                                     |
-| `LOG_LEVEL`              | `INFO`    | Console verbosity (`DEBUG` through `CRITICAL`) |
-| `AUTH_TOKENS_FILE`       | `/run/secrets/auth_tokens.json` | JSON file with client names and shared secrets |
-| `DISCORD_WEBHOOK_URL`    | Required  | Discord incoming webhook URL                  |
-| `CHAT_NAME`              | Required  | Exact clan chat name accepted from clients (case-insensitive) |
-| `FLUSH_INTERVAL_SECONDS` | `30`      | Webhook flush interval                        |
-| `MAX_PENDING_MESSAGES`   | `20000`   | Maximum buffered chat lines                   |
+| Variable                             | Default                         | Purpose                                                       |
+| ------------------------------------ | ------------------------------- | ------------------------------------------------------------- |
+| `HOST`                               | `0.0.0.0`                       | HTTP bind address                                             |
+| `PORT`                               | `8080`                          | HTTP port                                                     |
+| `LOG_LEVEL`                          | `INFO`                          | Console verbosity (`DEBUG` through `CRITICAL`)                |
+| `AUTH_TOKENS_FILE`                   | `/run/secrets/auth_tokens.json` | JSON file with client names and shared secrets                |
+| `DISCORD_WEBHOOK_URL`                | Required                        | Discord incoming webhook URL                                  |
+| `CHAT_NAME`                          | Required                        | Exact clan chat name accepted from clients (case-insensitive) |
+| `FLUSH_INTERVAL_SECONDS`             | `30`                            | Webhook flush interval                                        |
+| `MESSAGE_AGGREGATION_WINDOW_SECONDS` | `2`                             | Minimum time to collect matching client reports               |
+| `MAX_PENDING_MESSAGES`               | `20000`                         | Maximum buffered chat lines                                   |
 
 ## Makefile
 
