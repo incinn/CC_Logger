@@ -110,6 +110,21 @@ class TestChatMessage(unittest.TestCase):
             "-# <t:1609459200:t> [1] LilBuff has joined.\n",
         )
 
+    def test_formats_runelite_integer_spacer_tags(self) -> None:
+        payload = make_payload()
+        payload["message"] = (
+            "received a drop: <int_0=7><int_0:spacer> x Dragon platelegs"
+            "<int_0=1126104> (<int_0:spacer> coins) from Duke Sucellus."
+        )
+
+        message = ChatMessage.from_payload(payload)
+
+        self.assertEqual(
+            message.message,
+            "received a drop: 7 x Dragon platelegs "
+            "(1,126,104 coins) from Duke Sucellus.",
+        )
+
     def test_rejects_line_that_cannot_fit_webhook_prefix(self) -> None:
         payload = make_payload()
         payload["message"] = "x" * 1968

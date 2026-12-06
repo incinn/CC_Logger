@@ -7,6 +7,9 @@ MAX_PLUGIN_BATCH_SIZE = 30
 WEBHOOK_CONTENT_PREFIX = "\u200b\n"
 RUNELITE_IMAGE_TAG_PATTERN = re.compile(r"<img=\d+>")
 RUNELITE_COLOR_TAG_PATTERN = re.compile(r"</?col(?:=[0-9a-f]+)?>", re.IGNORECASE)
+RUNELITE_INTEGER_TAG_PATTERN = re.compile(
+    r"<int_(?P<index>\d+)(?:=(?P<value>-?\d+)|:spacer)>"
+)
 DISCORD_MARKDOWN_CHARACTERS = frozenset(r"\`*_[]()#|<>~")
 
 
@@ -16,6 +19,24 @@ def _escape_discord_text(text: str) -> str:
         f"\\{character}" if character in DISCORD_MARKDOWN_CHARACTERS else character
         for character in single_line_text
     )
+
+
+def _format_runelite_integer_tags(message: str) -> str:
+    values: dict[str, str] = {}
+
+    def replace_tag(match: re.Match[str]) -> str:
+        index = match.group("index")
+        value = match.group("value")
+        if value is not None:
+            values[index] = value
+            return ""
+
+        current_value = values.get(index)
+        if current_value is None:
+            return match.group(0)
+        return re.sub(r"(?<=\d)(?=(?:\d{3})+$)", ",", current_value)
+
+    return RUNELITE_INTEGER_TAG_PATTERN.sub(replace_tag, message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +77,7 @@ class ChatMessage:
         if not isinstance(message, str):
             raise ValueError("message must be a string")
         message = RUNELITE_COLOR_TAG_PATTERN.sub("", message)
+        message = _format_runelite_integer_tags(message)
         if RUNELITE_IMAGE_TAG_PATTERN.search(message):
             message = RUNELITE_IMAGE_TAG_PATTERN.sub(" ", message)
             message = re.sub(r" {2,}", " ", message).strip()
