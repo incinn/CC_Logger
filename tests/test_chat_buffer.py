@@ -22,15 +22,19 @@ def make_payload(
 
 class TestChatBuffer(unittest.TestCase):
     def setUp(self) -> None:
-        self.buffer = ChatBuffer(max_pending_messages=2)
+        self.buffer = ChatBuffer(
+            max_pending_messages=2,
+            message_aggregation_window_seconds=2,
+        )
 
     def add_batch(
         self,
         messages: list[ChatMessage],
         *,
         client_name: str = "Alice",
+        now: float | None = None,
     ) -> int | None:
-        return self.buffer.add_batch(messages, client_name=client_name)
+        return self.buffer.add_batch(messages, client_name=client_name, now=now)
 
     def test_deduplicates_same_author_and_content_despite_id_and_timestamp(
         self,
@@ -130,6 +134,77 @@ class TestChatBuffer(unittest.TestCase):
 
         self.assertEqual(self.add_batch([first, second]), 2)
         self.assertEqual(self.buffer.pending_count, 2)
+
+    def test_matching_client_report_increases_confidence_during_window(self) -> None:
+        first = ChatMessage.from_payload(make_payload(message_id=1))
+        second = ChatMessage.from_payload(
+            make_payload(
+                message_id=2,
+                timestamp="2021-01-01T00:01:00Z",
+            )
+        )
+
+        self.assertEqual(self.add_batch([first], now=0), 1)
+        self.assertEqual(self.add_batch([second], client_name="Bob", now=1), 1)
+        self.assertEqual(self.buffer.start_flush(now=2), 1)
+        self.assertIn("[2]", self.buffer.peek_chunk()[0])
+        self.buffer.finish_flush()
+
+    def test_each_message_waits_aggregation_window_from_first_receipt(self) -> None:
+        first = ChatMessage.from_payload(make_payload(message_id=1, message="first"))
+        second = ChatMessage.from_payload(make_payload(message_id=2, message="second"))
+
+        self.assertEqual(self.add_batch([first], now=0), 1)
+        self.assertEqual(self.add_batch([second], now=1), 1)
+        self.assertEqual(self.buffer.start_flush(now=2), 1)
+        self.assertEqual(
+            self.buffer.peek_chunk(max_messages=self.buffer.flush_remaining),
+            (first.format_discord(), 1),
+        )
+        self.buffer.begin_chunk(1)
+        self.buffer.discard(1)
+        self.buffer.finish_flush()
+
+        self.assertEqual(self.buffer.seconds_until_next_ready(now=2), 1)
+        self.assertEqual(self.buffer.start_flush(now=3), 1)
+        self.assertEqual(
+            self.buffer.peek_chunk(max_messages=self.buffer.flush_remaining),
+            (second.format_discord(), 1),
+        )
+        self.buffer.finish_flush()
+
+    def test_force_flush_includes_messages_before_window_expires(self) -> None:
+        message = ChatMessage.from_payload(make_payload())
+        self.assertEqual(self.add_batch([message], now=0), 1)
+
+        self.assertEqual(self.buffer.start_flush(now=0), 0)
+        self.buffer.finish_flush()
+        self.assertEqual(self.buffer.start_flush(now=0, force=True), 1)
+        self.buffer.finish_flush()
+
+    def test_new_messages_during_flush_remain_pending_until_eligible(self) -> None:
+        first = ChatMessage.from_payload(make_payload(message_id=1, message="first"))
+        second = ChatMessage.from_payload(make_payload(message_id=2, message="second"))
+        self.assertEqual(self.add_batch([first], now=0), 1)
+        self.assertEqual(self.buffer.start_flush(now=2), 1)
+        self.buffer.begin_chunk(1)
+
+        self.assertEqual(self.add_batch([second], now=2), 1)
+        self.buffer.discard(1)
+        self.buffer.finish_flush()
+
+        self.assertEqual(self.buffer.pending_count, 1)
+        self.assertEqual(self.buffer.start_flush(now=2), 0)
+        self.buffer.finish_flush()
+        self.assertEqual(self.buffer.seconds_until_next_ready(now=2), 2)
+        self.assertEqual(self.buffer.start_flush(now=4), 1)
+        self.buffer.finish_flush()
+
+    def test_rejects_nonfinite_or_negative_aggregation_window(self) -> None:
+        for value in (-1, float("inf"), float("nan")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    ChatBuffer(message_aggregation_window_seconds=value)
 
     def test_rejects_batch_that_exceeds_pending_limit_atomically(self) -> None:
         first = ChatMessage.from_payload(make_payload(message_id=1, message="first"))

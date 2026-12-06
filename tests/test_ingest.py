@@ -97,6 +97,7 @@ class TestMessageEndpoint(unittest.IsolatedAsyncioTestCase):
         self.assertIn("chat=IronForged", output)
         self.assertIn("clients=2", output)
         self.assertIn("flush interval 3600.0s", output)
+        self.assertIn("aggregation window 2.0s", output)
         self.assertIn("max pending 20000", output)
 
     async def test_sends_offline_status_on_shutdown(self) -> None:

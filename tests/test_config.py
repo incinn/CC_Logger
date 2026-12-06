@@ -41,6 +41,7 @@ class TestConfig(unittest.TestCase):
             (("Alice", "test-token"), ("Bob", "bob-token")),
         )
         self.assertEqual(config.flush_interval_seconds, 30)
+        self.assertEqual(config.message_aggregation_window_seconds, 2)
         self.assertEqual(config.max_pending_messages, 20_000)
 
     def test_from_env_reads_overrides(self) -> None:
@@ -59,6 +60,7 @@ class TestConfig(unittest.TestCase):
                     "HOST": "127.0.0.1",
                     "PORT": "9000",
                     "FLUSH_INTERVAL_SECONDS": "12.5",
+                    "MESSAGE_AGGREGATION_WINDOW_SECONDS": "1.25",
                     "MAX_PENDING_MESSAGES": "50",
                 },
                 clear=True,
@@ -69,6 +71,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.port, 9000)
         self.assertEqual(config.chat_name, "OtherClan")
         self.assertEqual(config.flush_interval_seconds, 12.5)
+        self.assertEqual(config.message_aggregation_window_seconds, 1.25)
         self.assertEqual(config.max_pending_messages, 50)
 
     def test_from_env_requires_credentials(self) -> None:
@@ -128,6 +131,9 @@ class TestConfig(unittest.TestCase):
             {"discord_webhook_url": "file:///tmp/webhook"},
             {"flush_interval_seconds": 0},
             {"flush_interval_seconds": math.inf},
+            {"message_aggregation_window_seconds": -1},
+            {"message_aggregation_window_seconds": math.inf},
+            {"message_aggregation_window_seconds": math.nan},
             {"max_pending_messages": 0},
         )
 
@@ -135,6 +141,18 @@ class TestConfig(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):
                     Config(**(valid | invalid))
+
+    def test_allows_zero_message_aggregation_window(self) -> None:
+        config = Config(
+            host="127.0.0.1",
+            port=8080,
+            auth_tokens=(("Alice", "test-token"),),
+            discord_webhook_url="https://example.com/webhook",
+            chat_name="IronForged",
+            message_aggregation_window_seconds=0,
+        )
+
+        self.assertEqual(config.message_aggregation_window_seconds, 0)
 
     def test_trims_chat_name(self) -> None:
         config = Config(
