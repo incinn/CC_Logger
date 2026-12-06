@@ -21,13 +21,14 @@ from cc_logger.runtime import RuntimeState
 
 def make_payload(
     message_id: int = 1,
+    timestamp: str = "2021-01-01T00:00:00Z",
     sender: str = "Player",
     chat_name: str = "IronForged",
     message: str = "Hello",
 ) -> dict[str, object]:
     return {
         "id": message_id,
-        "timestamp": "2021-01-01T00:00:00Z",
+        "timestamp": timestamp,
         "chatType": "CLAN",
         "chatName": chat_name,
         "sender": sender,
@@ -123,6 +124,129 @@ class TestWebhookDelivery(unittest.IsolatedAsyncioTestCase):
         self.assertIn("status=503", logs.output[0])
         self.assertIn("messages=1", logs.output[0])
         self.assertIn("pending=1", logs.output[0])
+
+    async def test_flush_suppresses_duplicate_received_during_webhook_request(
+        self,
+    ) -> None:
+        request_started = asyncio.Event()
+        allow_response = asyncio.Event()
+
+        async def receive_webhook(request: web.Request) -> web.Response:
+            self.webhook_payloads.append(await request.json())
+            request_started.set()
+            await allow_response.wait()
+            return web.Response(status=204)
+
+        webhook_app = web.Application()
+        webhook_app.router.add_post("/webhook", receive_webhook)
+        blocked_server = TestServer(webhook_app)
+        await blocked_server.start_server()
+        await self.session.close()
+        self.session = ClientSession()
+        self.state.session = self.session
+        self.config = Config(
+            host="127.0.0.1",
+            port=0,
+            auth_tokens=(("Alice", "test-token"),),
+            discord_webhook_url=str(blocked_server.make_url("/webhook")),
+            chat_name="IronForged",
+        )
+        self.state.config = self.config
+
+        first = make_payload(message_id=1, message="Same message")
+        self.add_message(first)
+        flush_task = asyncio.create_task(flush_pending(self.state))
+        try:
+            await request_started.wait()
+            duplicate = make_payload(
+                message_id=2,
+                sender="Player",
+                message="Same message",
+            )
+            accepted = self.buffer.add_batch(
+                [ChatMessage.from_payload(duplicate)],
+                client_name="Alice",
+            )
+            accepted_new = self.buffer.add_batch(
+                [
+                    ChatMessage.from_payload(
+                        make_payload(message_id=3, message="Next message")
+                    )
+                ],
+                client_name="Alice",
+            )
+            allow_response.set()
+            result = await flush_task
+            pending_after_first_flush = self.buffer.pending_count
+            second_result = await flush_pending(self.state)
+        finally:
+            allow_response.set()
+            await blocked_server.close()
+
+        self.assertTrue(result.success)
+        self.assertEqual(accepted, 0)
+        self.assertEqual(accepted_new, 1)
+        self.assertEqual(pending_after_first_flush, 1)
+        self.assertTrue(second_result.success)
+        self.assertEqual(self.buffer.pending_count, 0)
+
+    async def test_previous_successful_flush_fingerprints_expire_after_next_success(
+        self,
+    ) -> None:
+        first = make_payload(message_id=1, message="First")
+        self.add_message(first)
+        self.assertTrue((await flush_pending(self.state)).success)
+
+        duplicate = ChatMessage.from_payload(
+            make_payload(
+                message_id=2, timestamp="2021-01-01T00:01:00Z", message="First"
+            )
+        )
+        self.assertEqual(self.buffer.add_batch([duplicate], client_name="Alice"), 0)
+
+        self.add_message(make_payload(message_id=3, message="Second"))
+        self.assertTrue((await flush_pending(self.state)).success)
+        self.assertEqual(self.buffer.add_batch([duplicate], client_name="Alice"), 1)
+
+    async def test_failed_flush_keeps_previous_successful_fingerprints(self) -> None:
+        self.add_message(make_payload(message_id=1, message="First"))
+        self.assertTrue((await flush_pending(self.state)).success)
+
+        self.add_message(make_payload(message_id=2, message="Second"))
+        self.webhook_status = 503
+        with self.assertLogs("cc_logger", level="WARNING"):
+            result = await flush_pending(self.state)
+
+        self.assertFalse(result.success)
+        duplicate = ChatMessage.from_payload(
+            make_payload(message_id=3, message="First")
+        )
+        self.assertEqual(self.buffer.add_batch([duplicate], client_name="Alice"), 0)
+        self.assertEqual(self.buffer.pending_count, 1)
+
+    async def test_partially_delivered_chunk_fingerprints_remain_suppressed(
+        self,
+    ) -> None:
+        first = make_payload(message_id=1, message="FIRST" + "x" * 1100)
+        second = make_payload(message_id=2, message="SECOND" + "x" * 1100)
+        self.buffer.add_batch(
+            [
+                ChatMessage.from_payload(first),
+                ChatMessage.from_payload(second),
+            ],
+            client_name="Alice",
+        )
+        self.webhook_response_statuses = [204, 503]
+
+        with self.assertLogs("cc_logger", level="WARNING"):
+            result = await flush_pending(self.state)
+
+        self.assertFalse(result.success)
+        duplicate = ChatMessage.from_payload(
+            make_payload(message_id=3, message="FIRST" + "x" * 1100)
+        )
+        self.assertEqual(self.buffer.add_batch([duplicate], client_name="Alice"), 0)
+        self.assertEqual(self.buffer.pending_count, 1)
 
     async def test_flush_returns_retry_after_for_rate_limited_webhook(self) -> None:
         self.add_message(make_payload())

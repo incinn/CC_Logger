@@ -17,10 +17,21 @@ def make_payload(
 
 
 class TestChatMessage(unittest.TestCase):
-    def test_accepts_message_id_above_signed_64_bit_range(self) -> None:
+    def test_message_id_does_not_affect_message(self) -> None:
         message = ChatMessage.from_payload(make_payload(message_id=1 << 100))
 
-        self.assertEqual(message.message_id, 1 << 100)
+        self.assertEqual(message.sender, "Player")
+
+    def test_does_not_require_or_validate_message_id(self) -> None:
+        for message_id in (None, True, -1, "unreliable"):
+            with self.subTest(message_id=message_id):
+                payload = make_payload()
+                payload["id"] = message_id
+                self.assertEqual(ChatMessage.from_payload(payload).sender, "Player")
+
+        payload = make_payload()
+        del payload["id"]
+        self.assertEqual(ChatMessage.from_payload(payload).sender, "Player")
 
     def test_does_not_require_rank(self) -> None:
         message = ChatMessage.from_payload(make_payload())
@@ -125,12 +136,6 @@ class TestChatMessage(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             ChatMessage.from_payload(payload)
-
-    def test_rejects_boolean_and_negative_message_ids(self) -> None:
-        for message_id in (True, -1):
-            with self.subTest(message_id=message_id):
-                with self.assertRaises(ValueError):
-                    ChatMessage.from_payload(make_payload(message_id=message_id))
 
     def test_rejects_invalid_or_missing_timestamp_timezone(self) -> None:
         for timestamp in ("not-a-timestamp", "2021-01-01T00:00:00", None):

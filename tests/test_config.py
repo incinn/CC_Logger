@@ -41,9 +41,7 @@ class TestConfig(unittest.TestCase):
             (("Alice", "test-token"), ("Bob", "bob-token")),
         )
         self.assertEqual(config.flush_interval_seconds, 30)
-        self.assertEqual(config.dedupe_ttl_seconds, 600)
         self.assertEqual(config.max_pending_messages, 20_000)
-        self.assertEqual(config.max_dedupe_ids, 100_000)
 
     def test_from_env_reads_overrides(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -61,9 +59,7 @@ class TestConfig(unittest.TestCase):
                     "HOST": "127.0.0.1",
                     "PORT": "9000",
                     "FLUSH_INTERVAL_SECONDS": "12.5",
-                    "DEDUPE_TTL_SECONDS": "45",
                     "MAX_PENDING_MESSAGES": "50",
-                    "MAX_DEDUPE_IDS": "75",
                 },
                 clear=True,
             ):
@@ -73,9 +69,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.port, 9000)
         self.assertEqual(config.chat_name, "OtherClan")
         self.assertEqual(config.flush_interval_seconds, 12.5)
-        self.assertEqual(config.dedupe_ttl_seconds, 45)
         self.assertEqual(config.max_pending_messages, 50)
-        self.assertEqual(config.max_dedupe_ids, 75)
 
     def test_from_env_requires_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -134,9 +128,7 @@ class TestConfig(unittest.TestCase):
             {"discord_webhook_url": "file:///tmp/webhook"},
             {"flush_interval_seconds": 0},
             {"flush_interval_seconds": math.inf},
-            {"dedupe_ttl_seconds": -1},
             {"max_pending_messages": 0},
-            {"max_dedupe_ids": 0},
         )
 
         for invalid in invalid_values:
