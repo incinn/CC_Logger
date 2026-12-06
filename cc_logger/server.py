@@ -25,24 +25,18 @@ async def _start_app(app: web.Application) -> None:
     config = app[CONFIG_KEY]
     logger.info(
         "Starting CC Logger v%s on %s:%d (chat=%s, clients=%d, flush interval %.1fs, "
-        "dedupe TTL %.1fs, max pending %d, max dedupe IDs %d)",
+        "max pending %d)",
         version("cc-logger"),
         config.host,
         config.port,
         config.chat_name,
         len(config.auth_tokens),
         config.flush_interval_seconds,
-        config.dedupe_ttl_seconds,
         config.max_pending_messages,
-        config.max_dedupe_ids,
     )
     state = RuntimeState(
         config=config,
-        buffer=ChatBuffer(
-            dedupe_ttl_seconds=config.dedupe_ttl_seconds,
-            max_pending_messages=config.max_pending_messages,
-            max_dedupe_ids=config.max_dedupe_ids,
-        ),
+        buffer=ChatBuffer(max_pending_messages=config.max_pending_messages),
         session=ClientSession(timeout=ClientTimeout(total=10)),
         flush_lock=asyncio.Lock(),
     )

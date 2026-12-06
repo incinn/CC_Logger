@@ -20,7 +20,6 @@ def _escape_discord_text(text: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class ChatMessage:
-    message_id: int
     timestamp: int
     sender: str
     chat_name: str
@@ -30,12 +29,6 @@ class ChatMessage:
     def from_payload(cls, payload: object) -> "ChatMessage":
         if not isinstance(payload, dict):
             raise ValueError("Each message must be an object")
-
-        message_id = payload.get("id")
-        if isinstance(message_id, bool) or not isinstance(message_id, int):
-            raise ValueError("Message id must be an integer")
-        if message_id < 0:
-            raise ValueError("Message id must be a non-negative integer")
 
         timestamp = payload.get("timestamp")
         if not isinstance(timestamp, str):
@@ -68,7 +61,6 @@ class ChatMessage:
             message = re.sub(r" {2,}", " ", message).strip()
 
         result = cls(
-            message_id=message_id,
             timestamp=timestamp_unix,
             sender=payload["sender"],
             chat_name=chat_name,

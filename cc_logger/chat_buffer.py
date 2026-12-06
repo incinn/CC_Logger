@@ -1,9 +1,9 @@
 from collections import deque
 from dataclasses import dataclass
 import hashlib
+from itertools import islice
 import json
 import logging
-import time
 import unicodedata
 
 from cc_logger.chat_message import (
@@ -12,112 +12,73 @@ from cc_logger.chat_message import (
     ChatMessage,
 )
 
-MESSAGE_TIMESTAMP_TOLERANCE_SECONDS = 5
 logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True, eq=False)
 class _BufferedMessage:
     message: ChatMessage
-    received_at: float
     fingerprint: str
     clients: set[str]
-    delivered: bool = False
 
     def format_discord(self) -> str:
         return self.message.format_discord(confidence=len(self.clients))
 
 
 class ChatBuffer:
-    def __init__(
-        self,
-        *,
-        dedupe_ttl_seconds: float = 600,
-        max_pending_messages: int = 20_000,
-        max_dedupe_ids: int = 100_000,
-    ) -> None:
-        if dedupe_ttl_seconds <= 0:
-            raise ValueError("dedupe_ttl_seconds must be greater than zero")
-        if max_pending_messages < 1 or max_dedupe_ids < 1:
-            raise ValueError("buffer limits must be greater than zero")
+    def __init__(self, *, max_pending_messages: int = 20_000) -> None:
+        if max_pending_messages < 1:
+            raise ValueError("max_pending_messages must be greater than zero")
 
-        self._dedupe_ttl_seconds = dedupe_ttl_seconds
         self._max_pending_messages = max_pending_messages
-        self._max_dedupe_ids = max_dedupe_ids
         self._pending: deque[_BufferedMessage] = deque()
-        self._seen: dict[str, list[_BufferedMessage]] = {}
-        self._seen_by_message_id: dict[int, list[_BufferedMessage]] = {}
-        self._seen_count = 0
-        self._expiry: deque[tuple[float, _BufferedMessage]] = deque()
+        self._pending_by_fingerprint: dict[str, _BufferedMessage] = {}
+        self._recently_flushed: set[str] = set()
+        self._in_flight: set[str] = set()
+        self._flush_remaining: int | None = None
+        self._flush_delivered: set[str] = set()
 
     @property
     def pending_count(self) -> int:
         return len(self._pending)
 
     @property
-    def dedupe_count(self) -> int:
-        return self._seen_count
+    def recent_fingerprint_count(self) -> int:
+        return len(self._recently_flushed)
+
+    @property
+    def flush_remaining(self) -> int:
+        return self._flush_remaining or 0
 
     def add_batch(
         self,
         messages: list[ChatMessage],
         *,
         client_name: str,
-        now: float | None = None,
     ) -> int | None:
-        current_time = time.monotonic() if now is None else now
-        self._prune_expired(current_time)
-
         normalized_client_name = client_name.casefold()
         new_records: list[_BufferedMessage] = []
-        new_records_by_fingerprint: dict[str, list[_BufferedMessage]] = {}
-        new_records_by_message_id: dict[int, list[_BufferedMessage]] = {}
+        new_records_by_fingerprint: dict[str, _BufferedMessage] = {}
         planned_clients: dict[_BufferedMessage, set[str]] = {}
         accepted = 0
-        message_id_matches = 0
-        fingerprint_matches = 0
+        pending_matches = 0
+        active_flush_matches = 0
+        previous_flush_matches = 0
 
         for message in messages:
             fingerprint = self._fingerprint(message)
-            message_id_candidates = (
-                self._seen_by_message_id.get(message.message_id, [])
-                + new_records_by_message_id.get(message.message_id, [])
-                if message.message_id
-                else []
-            )
-            matching_records = [
-                record
-                for record in message_id_candidates
-                if record.fingerprint == fingerprint
-            ]
-            if matching_records:
-                message_id_matches += 1
+            if fingerprint in self._in_flight or fingerprint in self._flush_delivered:
+                active_flush_matches += 1
+                continue
+            if fingerprint in self._recently_flushed:
+                previous_flush_matches += 1
+                continue
 
-            if not matching_records:
-                fingerprint_candidates = self._seen.get(
-                    fingerprint, []
-                ) + new_records_by_fingerprint.get(fingerprint, [])
-                matching_records = [
-                    record
-                    for record in fingerprint_candidates
-                    if normalized_client_name
-                    not in planned_clients.get(record, record.clients)
-                    and abs(record.message.timestamp - message.timestamp)
-                    <= MESSAGE_TIMESTAMP_TOLERANCE_SECONDS
-                ]
-                if matching_records:
-                    fingerprint_matches += 1
-
-            if matching_records:
-                buffered_message = min(
-                    matching_records,
-                    key=lambda record: abs(
-                        record.message.timestamp - message.timestamp
-                    ),
-                )
-                if buffered_message.delivered:
-                    continue
-
+            buffered_message = self._pending_by_fingerprint.get(
+                fingerprint
+            ) or new_records_by_fingerprint.get(fingerprint)
+            if buffered_message is not None:
+                pending_matches += 1
                 clients = planned_clients.get(
                     buffered_message, buffered_message.clients
                 )
@@ -129,46 +90,34 @@ class ChatBuffer:
                 continue
 
             buffered_message = _BufferedMessage(
-                message,
-                current_time,
-                fingerprint,
-                {normalized_client_name},
+                message=message,
+                fingerprint=fingerprint,
+                clients={normalized_client_name},
             )
             new_records.append(buffered_message)
-            new_records_by_fingerprint.setdefault(fingerprint, []).append(
-                buffered_message
-            )
-            if message.message_id:
-                new_records_by_message_id.setdefault(message.message_id, []).append(
-                    buffered_message
-                )
+            new_records_by_fingerprint[fingerprint] = buffered_message
             accepted += 1
 
         if len(self._pending) + len(new_records) > self._max_pending_messages:
-            return None
-        if self._seen_count + len(new_records) > self._max_dedupe_ids:
             return None
 
         for buffered_message, clients in planned_clients.items():
             buffered_message.clients = clients
         for buffered_message in new_records:
-            self._seen.setdefault(buffered_message.fingerprint, []).append(
+            self._pending.append(buffered_message)
+            self._pending_by_fingerprint[buffered_message.fingerprint] = (
                 buffered_message
             )
-            if buffered_message.message.message_id:
-                self._seen_by_message_id.setdefault(
-                    buffered_message.message.message_id, []
-                ).append(buffered_message)
-            self._expiry.append((current_time, buffered_message))
-            self._pending.append(buffered_message)
-        self._seen_count += len(new_records)
+
         if messages:
             logger.debug(
-                "Dedupe batch from client=%s: message_id_matches=%d "
-                "fingerprint_matches=%d buffered=%d ignored=%d",
+                "Dedupe batch from client=%s: pending_matches=%d "
+                "active_flush_matches=%d previous_flush_matches=%d "
+                "buffered=%d ignored=%d",
                 normalized_client_name,
-                message_id_matches,
-                fingerprint_matches,
+                pending_matches,
+                active_flush_matches,
+                previous_flush_matches,
                 len(new_records),
                 len(messages) - accepted,
             )
@@ -188,15 +137,30 @@ class ChatBuffer:
         )
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
+    def start_flush(self) -> int:
+        if self._flush_remaining is not None:
+            raise RuntimeError("A flush is already active")
+        self._flush_remaining = len(self._pending)
+        self._flush_delivered.clear()
+        self._in_flight.clear()
+        return self._flush_remaining
+
     def peek_chunk(
-        self, max_chars: int = DISCORD_MESSAGE_LIMIT - len(WEBHOOK_CONTENT_PREFIX)
+        self,
+        max_chars: int = DISCORD_MESSAGE_LIMIT - len(WEBHOOK_CONTENT_PREFIX),
+        *,
+        max_messages: int | None = None,
     ) -> tuple[str, int] | None:
         if max_chars < 1:
             raise ValueError("max_chars must be greater than zero")
+        if max_messages is not None and max_messages < 1:
+            raise ValueError("max_messages must be greater than zero")
 
         lines: list[str] = []
         total_chars = 0
         for message in self._pending:
+            if max_messages is not None and len(lines) >= max_messages:
+                break
             line = message.format_discord()
             if total_chars + len(line) > max_chars:
                 break
@@ -206,32 +170,38 @@ class ChatBuffer:
             return None
         return "".join(lines), len(lines)
 
+    def begin_chunk(self, count: int) -> None:
+        if self._flush_remaining is None:
+            raise RuntimeError("No flush is active")
+        if self._in_flight:
+            raise RuntimeError("A chunk is already in flight")
+        if count < 1 or count > self._flush_remaining:
+            raise ValueError("count is outside the active flush range")
+        self._in_flight = {
+            message.fingerprint for message in islice(self._pending, count)
+        }
+
+    def cancel_chunk(self) -> None:
+        self._in_flight.clear()
+
     def discard(self, count: int) -> None:
         if count < 0 or count > len(self._pending):
             raise ValueError("count is outside the pending message range")
-        for _ in range(count):
-            self._pending.popleft().delivered = True
+        if self._flush_remaining is None or count > self._flush_remaining:
+            raise RuntimeError("Discard count is outside the active flush range")
 
-    def _prune_expired(self, now: float) -> None:
-        cutoff = now - self._dedupe_ttl_seconds
-        while self._expiry and self._expiry[0][0] <= cutoff:
-            received_at, buffered_message = self._expiry.popleft()
-            fingerprint_records = self._seen.get(buffered_message.fingerprint)
-            if (
-                fingerprint_records is not None
-                and buffered_message.received_at == received_at
-            ):
-                fingerprint_records.remove(buffered_message)
-                if not fingerprint_records:
-                    del self._seen[buffered_message.fingerprint]
-                if buffered_message.message.message_id:
-                    message_id_records = self._seen_by_message_id.get(
-                        buffered_message.message.message_id
-                    )
-                    if message_id_records is not None:
-                        message_id_records.remove(buffered_message)
-                        if not message_id_records:
-                            del self._seen_by_message_id[
-                                buffered_message.message.message_id
-                            ]
-                self._seen_count -= 1
+        for _ in range(count):
+            buffered_message = self._pending.popleft()
+            self._pending_by_fingerprint.pop(buffered_message.fingerprint)
+            self._flush_delivered.add(buffered_message.fingerprint)
+            self._in_flight.discard(buffered_message.fingerprint)
+        self._flush_remaining -= count
+
+    def finish_flush(self) -> None:
+        if self._flush_remaining is None:
+            raise RuntimeError("No flush is active")
+        if self._flush_delivered:
+            self._recently_flushed = set(self._flush_delivered)
+        self._in_flight.clear()
+        self._flush_delivered.clear()
+        self._flush_remaining = None

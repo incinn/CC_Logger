@@ -97,13 +97,12 @@ async def receive_messages(request: web.Request) -> web.Response:
     if accepted is None:
         logger.warning(
             "Rejected batch from client=%s reason=buffer_limit received=%d "
-            "pending=%d/%d dedupe_ids=%d/%d",
+            "pending=%d/%d recent_fingerprints=%d",
             client_name,
             len(messages),
             state.buffer.pending_count,
             state.config.max_pending_messages,
-            state.buffer.dedupe_count,
-            state.config.max_dedupe_ids,
+            state.buffer.recent_fingerprint_count,
         )
         return web.json_response({"error": "In-memory buffer is full"}, status=503)
     if messages:
