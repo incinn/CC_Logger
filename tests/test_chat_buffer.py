@@ -77,6 +77,40 @@ class TestChatBuffer(unittest.TestCase):
             ("<t:1609459200:t> [2] **Player**: Hello\n", 1),
         )
 
+    def test_formats_configured_rank_emoji(self) -> None:
+        self.buffer = ChatBuffer(rank_emojis={"owner": "<:owner:123456789012345678>"})
+        payload = make_payload()
+        payload["rank"] = "Owner"
+        message = ChatMessage.from_payload(payload)
+
+        self.add_batch([message])
+
+        self.assertEqual(
+            self.buffer.peek_chunk(),
+            (
+                "<t:1609459200:t> [1] <:owner:123456789012345678> **Player**: Hello\n",
+                1,
+            ),
+        )
+
+    def test_warns_once_for_each_unmapped_rank(self) -> None:
+        first_payload = make_payload(message_id=1)
+        first_payload["rank"] = "Guest"
+        second_payload = make_payload(message_id=2, message="Another message")
+        second_payload["rank"] = " guest "
+        messages = [
+            ChatMessage.from_payload(first_payload),
+            ChatMessage.from_payload(second_payload),
+        ]
+
+        with self.assertLogs("cc_logger.chat_buffer", level="WARNING") as logs:
+            self.add_batch(messages)
+
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("Unmapped clan chat rank", logs.output[0])
+        self.assertIn("Guest", logs.output[0])
+        self.assertIn("Player", logs.output[0])
+
     def test_fingerprint_normalizes_author_unicode_and_message_line_endings(
         self,
     ) -> None:
