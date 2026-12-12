@@ -70,7 +70,7 @@ Discord's 2,000-character limit. Mention parsing is disabled.
 | `DISCORD_WEBHOOK_URL`                | Required                        | Discord incoming webhook URL                                  |
 | `CHAT_NAME`                          | Required                        | Exact clan chat name accepted from clients (case-insensitive) |
 | `FLUSH_INTERVAL_SECONDS`             | `30`                            | Webhook flush interval                                        |
-| `MESSAGE_AGGREGATION_WINDOW_SECONDS` | `2`                             | Minimum time to collect matching client reports               |
+| `MESSAGE_AGGREGATION_WINDOW_SECONDS` | `6`                             | Minimum time to collect matching client reports               |
 | `MAX_PENDING_MESSAGES`               | `20000`                         | Maximum buffered chat lines                                   |
 
 ## Makefile

@@ -77,6 +77,14 @@ class TestChatBuffer(unittest.TestCase):
             ("<t:1609459200:t> [2] **Player**: Hello\n", 1),
         )
 
+    def test_defaults_aggregation_window_to_six_seconds(self) -> None:
+        buffer = ChatBuffer()
+        message = ChatMessage.from_payload(make_payload())
+
+        buffer.add_batch([message], client_name="Alice", now=0)
+
+        self.assertEqual(buffer.seconds_until_next_ready(now=0), 6)
+
     def test_formats_configured_rank_emoji(self) -> None:
         self.buffer = ChatBuffer(rank_emojis={"owner": "<:owner:123456789012345678>"})
         payload = make_payload()

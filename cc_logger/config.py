@@ -17,7 +17,7 @@ class Config:
     discord_webhook_url: str
     chat_name: str
     flush_interval_seconds: float = 30
-    message_aggregation_window_seconds: float = 2
+    message_aggregation_window_seconds: float = 6
     max_pending_messages: int = 20_000
     rank_emojis: tuple[tuple[str, str], ...] = ()
 
@@ -139,7 +139,7 @@ class Config:
                 os.environ.get("FLUSH_INTERVAL_SECONDS", "30")
             ),
             message_aggregation_window_seconds=float(
-                os.environ.get("MESSAGE_AGGREGATION_WINDOW_SECONDS", "2")
+                os.environ.get("MESSAGE_AGGREGATION_WINDOW_SECONDS", "6")
             ),
             max_pending_messages=int(os.environ.get("MAX_PENDING_MESSAGES", "20000")),
             rank_emojis=tuple(rank_emoji_data.items()),

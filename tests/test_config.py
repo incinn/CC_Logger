@@ -41,7 +41,7 @@ class TestConfig(unittest.TestCase):
             (("Alice", "test-token"), ("Bob", "bob-token")),
         )
         self.assertEqual(config.flush_interval_seconds, 30)
-        self.assertEqual(config.message_aggregation_window_seconds, 2)
+        self.assertEqual(config.message_aggregation_window_seconds, 6)
         self.assertEqual(config.max_pending_messages, 20_000)
 
     def test_from_env_reads_overrides(self) -> None:

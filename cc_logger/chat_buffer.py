@@ -37,7 +37,7 @@ class ChatBuffer:
         self,
         *,
         max_pending_messages: int = 20_000,
-        message_aggregation_window_seconds: float = 2,
+        message_aggregation_window_seconds: float = 6,
         rank_emojis: Mapping[str, str] | None = None,
     ) -> None:
         if max_pending_messages < 1:
