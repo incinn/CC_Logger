@@ -1,4 +1,5 @@
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
 from itertools import islice
@@ -24,8 +25,11 @@ class _BufferedMessage:
     clients: set[str]
     received_at: float
 
-    def format_discord(self) -> str:
-        return self.message.format_discord(confidence=len(self.clients))
+    def format_discord(self, rank_emojis: Mapping[str, str]) -> str:
+        return self.message.format_discord(
+            confidence=len(self.clients),
+            rank_emojis=rank_emojis,
+        )
 
 
 class ChatBuffer:
@@ -34,6 +38,7 @@ class ChatBuffer:
         *,
         max_pending_messages: int = 20_000,
         message_aggregation_window_seconds: float = 2,
+        rank_emojis: Mapping[str, str] | None = None,
     ) -> None:
         if max_pending_messages < 1:
             raise ValueError("max_pending_messages must be greater than zero")
@@ -47,6 +52,11 @@ class ChatBuffer:
 
         self._max_pending_messages = max_pending_messages
         self._message_aggregation_window_seconds = message_aggregation_window_seconds
+        self._rank_emojis = {
+            rank.strip().casefold(): emoji
+            for rank, emoji in (rank_emojis or {}).items()
+        }
+        self._warned_unmapped_ranks: set[str] = set()
         self._pending: deque[_BufferedMessage] = deque()
         self._pending_by_fingerprint: dict[str, _BufferedMessage] = {}
         self._recently_flushed: set[str] = set()
@@ -84,6 +94,19 @@ class ChatBuffer:
         previous_flush_matches = 0
 
         for message in messages:
+            if message.rank is not None:
+                normalized_rank = message.rank.strip().casefold()
+                if (
+                    normalized_rank not in self._rank_emojis
+                    and normalized_rank not in self._warned_unmapped_ranks
+                ):
+                    logger.warning(
+                        "Unmapped clan chat rank rank=%r author=%r",
+                        message.rank,
+                        message.sender,
+                    )
+                    self._warned_unmapped_ranks.add(normalized_rank)
+
             fingerprint = self._fingerprint(message)
             if fingerprint in self._in_flight or fingerprint in self._flush_delivered:
                 active_flush_matches += 1
@@ -202,7 +225,7 @@ class ChatBuffer:
         for message in self._pending:
             if max_messages is not None and len(lines) >= max_messages:
                 break
-            line = message.format_discord()
+            line = message.format_discord(self._rank_emojis)
             if total_chars + len(line) > max_chars:
                 break
             lines.append(line)

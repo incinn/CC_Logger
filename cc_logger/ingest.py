@@ -75,7 +75,11 @@ async def receive_messages(request: web.Request) -> web.Response:
     logger.debug("Received batch from client=%s messages=%d", client_name, len(payload))
 
     try:
-        messages = [ChatMessage.from_payload(entry) for entry in payload]
+        rank_emojis = dict(state.config.rank_emojis)
+        messages = [
+            ChatMessage.from_payload(entry, rank_emojis=rank_emojis)
+            for entry in payload
+        ]
     except ValueError as error:
         logger.warning(
             "Rejected batch from client=%s reason=invalid_message error=%s",

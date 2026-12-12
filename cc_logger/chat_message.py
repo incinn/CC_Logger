@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
@@ -46,9 +47,15 @@ class ChatMessage:
     sender: str
     chat_name: str
     message: str
+    rank: str | None = None
 
     @classmethod
-    def from_payload(cls, payload: object) -> "ChatMessage":
+    def from_payload(
+        cls,
+        payload: object,
+        *,
+        rank_emojis: Mapping[str, str] | None = None,
+    ) -> "ChatMessage":
         if not isinstance(payload, dict):
             raise ValueError("Each message must be an object")
 
@@ -74,6 +81,11 @@ class ChatMessage:
             raise ValueError("chatName must be a string")
         if not isinstance(payload.get("sender"), str):
             raise ValueError("sender must be a string")
+        rank = payload.get("rank")
+        if rank is not None and not isinstance(rank, str):
+            raise ValueError("rank must be a string")
+        if isinstance(rank, str):
+            rank = rank.strip() or None
         message = payload.get("message")
         if not isinstance(message, str):
             raise ValueError("message must be a string")
@@ -89,15 +101,22 @@ class ChatMessage:
             sender=payload["sender"],
             chat_name=chat_name,
             message=message,
+            rank=rank,
         )
         if (
-            len(result.format_discord()) + len(WEBHOOK_CONTENT_PREFIX)
+            len(result.format_discord(rank_emojis=rank_emojis))
+            + len(WEBHOOK_CONTENT_PREFIX)
             > DISCORD_MESSAGE_LIMIT
         ):
             raise ValueError("Formatted message exceeds Discord's 2000-character limit")
         return result
 
-    def format_discord(self, confidence: int = 1) -> str:
+    def format_discord(
+        self,
+        confidence: int = 1,
+        *,
+        rank_emojis: Mapping[str, str] | None = None,
+    ) -> str:
         if (
             isinstance(confidence, bool)
             or not isinstance(confidence, int)
@@ -111,4 +130,10 @@ class ChatMessage:
         if is_system:
             return f"-# {prefix}{message}\n"
         sender = _escape_discord_text(self.sender)
-        return f"{prefix}**{sender}**: {message}\n"
+        rank_emoji = (
+            rank_emojis.get(self.rank.casefold())
+            if self.rank is not None and rank_emojis is not None
+            else None
+        )
+        sender_prefix = f"{rank_emoji} " if rank_emoji else ""
+        return f"{prefix}{sender_prefix}**{sender}**: {message}\n"

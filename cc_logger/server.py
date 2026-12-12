@@ -42,6 +42,7 @@ async def _start_app(app: web.Application) -> None:
             message_aggregation_window_seconds=(
                 config.message_aggregation_window_seconds
             ),
+            rank_emojis=dict(config.rank_emojis),
         ),
         session=ClientSession(timeout=ClientTimeout(total=10)),
         flush_lock=asyncio.Lock(),
