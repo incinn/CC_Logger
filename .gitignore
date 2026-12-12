@@ -4,3 +4,4 @@ __pycache__/
 .env
 auth_tokens.json
 *.egg-info/
+/rank_emojis.json

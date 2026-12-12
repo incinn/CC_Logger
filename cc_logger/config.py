@@ -3,7 +3,10 @@ import os
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
+
+CUSTOM_EMOJI_PATTERN = re.compile(r"<a?:[A-Za-z0-9_]{2,32}:\d{17,20}>")
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,8 +17,9 @@ class Config:
     discord_webhook_url: str
     chat_name: str
     flush_interval_seconds: float = 30
-    message_aggregation_window_seconds: float = 2
+    message_aggregation_window_seconds: float = 6
     max_pending_messages: int = 20_000
+    rank_emojis: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.host:
@@ -59,6 +63,22 @@ class Config:
         if self.max_pending_messages < 1:
             raise ValueError("max_pending_messages must be greater than zero")
 
+        normalized_rank_emojis: list[tuple[str, str]] = []
+        seen_ranks: set[str] = set()
+        for rank, emoji in self.rank_emojis:
+            if not isinstance(rank, str) or not rank.strip():
+                raise ValueError("rank emoji mapping keys must not be empty")
+            if not isinstance(emoji, str) or not CUSTOM_EMOJI_PATTERN.fullmatch(emoji):
+                raise ValueError(
+                    "rank emoji mapping values must be Discord custom emojis"
+                )
+            normalized_rank = rank.strip().casefold()
+            if normalized_rank in seen_ranks:
+                raise ValueError("rank emoji mapping keys must be unique")
+            seen_ranks.add(normalized_rank)
+            normalized_rank_emojis.append((normalized_rank, emoji))
+        object.__setattr__(self, "rank_emojis", tuple(normalized_rank_emojis))
+
     @classmethod
     def from_env(cls) -> "Config":
         auth_tokens_path = Path(
@@ -92,6 +112,23 @@ class Config:
                 )
             auth_tokens.append((entry["name"], entry["token"]))
 
+        rank_emojis_path = Path(os.environ.get("RANK_EMOJI_FILE", "rank_emojis.json"))
+        try:
+            rank_emoji_data = json.loads(rank_emojis_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            rank_emoji_data = {}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError(
+                "RANK_EMOJI_FILE must point to a readable JSON rank mapping"
+            ) from error
+        if not isinstance(rank_emoji_data, dict):
+            raise ValueError("RANK_EMOJI_FILE must contain a JSON object")
+        if any(
+            not isinstance(rank, str) or not isinstance(emoji, str)
+            for rank, emoji in rank_emoji_data.items()
+        ):
+            raise ValueError("RANK_EMOJI_FILE keys and values must be strings")
+
         return cls(
             host=os.environ.get("HOST", "0.0.0.0"),
             port=int(os.environ.get("PORT", "8080")),
@@ -102,7 +139,8 @@ class Config:
                 os.environ.get("FLUSH_INTERVAL_SECONDS", "30")
             ),
             message_aggregation_window_seconds=float(
-                os.environ.get("MESSAGE_AGGREGATION_WINDOW_SECONDS", "2")
+                os.environ.get("MESSAGE_AGGREGATION_WINDOW_SECONDS", "6")
             ),
             max_pending_messages=int(os.environ.get("MAX_PENDING_MESSAGES", "20000")),
+            rank_emojis=tuple(rank_emoji_data.items()),
         )

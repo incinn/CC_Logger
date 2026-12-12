@@ -41,7 +41,7 @@ class TestConfig(unittest.TestCase):
             (("Alice", "test-token"), ("Bob", "bob-token")),
         )
         self.assertEqual(config.flush_interval_seconds, 30)
-        self.assertEqual(config.message_aggregation_window_seconds, 2)
+        self.assertEqual(config.message_aggregation_window_seconds, 6)
         self.assertEqual(config.max_pending_messages, 20_000)
 
     def test_from_env_reads_overrides(self) -> None:
@@ -73,6 +73,94 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.flush_interval_seconds, 12.5)
         self.assertEqual(config.message_aggregation_window_seconds, 1.25)
         self.assertEqual(config.max_pending_messages, 50)
+
+    def test_from_env_reads_rank_emojis(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            auth_tokens_path = Path(directory) / "auth_tokens.json"
+            rank_emojis_path = Path(directory) / "rank_emojis.json"
+            auth_tokens_path.write_text(
+                json.dumps([{"name": "Alice", "token": "test-token"}]),
+                encoding="utf-8",
+            )
+            rank_emojis_path.write_text(
+                json.dumps(
+                    {
+                        "Owner": "<:owner:123456789012345678>",
+                        "Deputy Owner": "<a:deputy_owner:234567890123456789>",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(
+                os.environ,
+                {
+                    "AUTH_TOKENS_FILE": str(auth_tokens_path),
+                    "RANK_EMOJI_FILE": str(rank_emojis_path),
+                    "DISCORD_WEBHOOK_URL": "https://example.com",
+                    "CHAT_NAME": "IronForged",
+                },
+                clear=True,
+            ):
+                config = Config.from_env()
+
+        self.assertEqual(
+            config.rank_emojis,
+            (
+                ("owner", "<:owner:123456789012345678>"),
+                ("deputy owner", "<a:deputy_owner:234567890123456789>"),
+            ),
+        )
+
+    def test_from_env_uses_empty_rank_mapping_when_file_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            auth_tokens_path = Path(directory) / "auth_tokens.json"
+            auth_tokens_path.write_text(
+                json.dumps([{"name": "Alice", "token": "test-token"}]),
+                encoding="utf-8",
+            )
+            with patch.dict(
+                os.environ,
+                {
+                    "AUTH_TOKENS_FILE": str(auth_tokens_path),
+                    "RANK_EMOJI_FILE": str(Path(directory) / "missing.json"),
+                    "DISCORD_WEBHOOK_URL": "https://example.com",
+                    "CHAT_NAME": "IronForged",
+                },
+                clear=True,
+            ):
+                config = Config.from_env()
+
+        self.assertEqual(config.rank_emojis, ())
+
+    def test_from_env_rejects_invalid_rank_emoji_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            auth_tokens_path = Path(directory) / "auth_tokens.json"
+            rank_emojis_path = Path(directory) / "rank_emojis.json"
+            auth_tokens_path.write_text(
+                json.dumps([{"name": "Alice", "token": "test-token"}]),
+                encoding="utf-8",
+            )
+            for contents in (
+                "{",
+                "[]",
+                '{"Owner": null}',
+                '{" ": "<:owner:123456789012345678>"}',
+                '{"Owner": "not-an-emoji"}',
+            ):
+                with self.subTest(contents=contents):
+                    rank_emojis_path.write_text(contents, encoding="utf-8")
+                    with patch.dict(
+                        os.environ,
+                        {
+                            "AUTH_TOKENS_FILE": str(auth_tokens_path),
+                            "RANK_EMOJI_FILE": str(rank_emojis_path),
+                            "DISCORD_WEBHOOK_URL": "https://example.com",
+                            "CHAT_NAME": "IronForged",
+                        },
+                        clear=True,
+                    ):
+                        with self.assertRaises(ValueError):
+                            Config.from_env()
 
     def test_from_env_requires_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -135,6 +223,14 @@ class TestConfig(unittest.TestCase):
             {"message_aggregation_window_seconds": math.inf},
             {"message_aggregation_window_seconds": math.nan},
             {"max_pending_messages": 0},
+            {"rank_emojis": (("", "<:owner:123456789012345678>"),)},
+            {"rank_emojis": (("Owner", "not-an-emoji"),)},
+            {
+                "rank_emojis": (
+                    ("Owner", "<:owner:123456789012345678>"),
+                    ("owner", "<:other:234567890123456789>"),
+                )
+            },
         )
 
         for invalid in invalid_values:

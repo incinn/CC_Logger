@@ -10,6 +10,9 @@ from cc_logger.runtime import STATE_KEY
 
 logger = logging.getLogger(__name__)
 UNAUTHORIZED_LOG_INTERVAL_SECONDS = 60
+IGNORED_SYSTEM_MESSAGES = frozenset(
+    {"To talk in your clan's channel, start each line of chat with // or /c."}
+)
 _last_unauthorized_log_at: float | None = None
 _suppressed_unauthorized_requests = 0
 
@@ -72,7 +75,11 @@ async def receive_messages(request: web.Request) -> web.Response:
     logger.debug("Received batch from client=%s messages=%d", client_name, len(payload))
 
     try:
-        messages = [ChatMessage.from_payload(entry) for entry in payload]
+        rank_emojis = dict(state.config.rank_emojis)
+        messages = [
+            ChatMessage.from_payload(entry, rank_emojis=rank_emojis)
+            for entry in payload
+        ]
     except ValueError as error:
         logger.warning(
             "Rejected batch from client=%s reason=invalid_message error=%s",
@@ -92,8 +99,16 @@ async def receive_messages(request: web.Request) -> web.Response:
             status=400,
         )
 
+    messages_to_buffer = [
+        message
+        for message in messages
+        if not (
+            message.sender.casefold() == message.chat_name.casefold()
+            and message.message in IGNORED_SYSTEM_MESSAGES
+        )
+    ]
     pending_before = state.buffer.pending_count
-    accepted = state.buffer.add_batch(messages, client_name=client_name)
+    accepted = state.buffer.add_batch(messages_to_buffer, client_name=client_name)
     if accepted is None:
         logger.warning(
             "Rejected batch from client=%s reason=buffer_limit received=%d "

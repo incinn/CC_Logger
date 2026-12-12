@@ -26,9 +26,9 @@ restarting the container clears pending messages and dedupe history.
 
 `POST /messages` accepts the plugin's JSON array, containing up to 30 entries.
 Each entry must include `timestamp`, `chatType`, `chatName`, `sender`, and
-`message`. The plugin's `id` field is ignored. Only `chatType: "CLAN"` is
-accepted. Timestamps must include a timezone. Batches containing any other chat
-type are rejected whole.
+`message`. A `rank` string is optional. The plugin's `id` field is ignored. Only
+`chatType: "CLAN"` is accepted. Timestamps must include a timezone. Batches
+containing any other chat type are rejected whole.
 
 Successful requests return HTTP 202 with the count of newly buffered messages
 and new client reports that increased confidence. Deduplication fingerprints use
@@ -44,7 +44,7 @@ confidence. Timestamps remain required for display. Invalid requests return HTTP
 Each message is formatted as:
 
 ```text
-<t:UNIX:t> [confidence] **sender**: message
+<t:UNIX:t> [confidence] [rank emoji] **sender**: message
 ```
 
 Discord renders `<t:UNIX:t>` as localized time in each viewer's timezone. The
@@ -67,11 +67,25 @@ Discord's 2,000-character limit. Mention parsing is disabled.
 | `PORT`                               | `8080`                          | HTTP port                                                     |
 | `LOG_LEVEL`                          | `INFO`                          | Console verbosity (`DEBUG` through `CRITICAL`)                |
 | `AUTH_TOKENS_FILE`                   | `/run/secrets/auth_tokens.json` | JSON file with client names and shared secrets                |
+| `RANK_EMOJI_FILE`                    | `rank_emojis.json`              | Optional JSON object mapping clan chat ranks to custom emojis |
 | `DISCORD_WEBHOOK_URL`                | Required                        | Discord incoming webhook URL                                  |
 | `CHAT_NAME`                          | Required                        | Exact clan chat name accepted from clients (case-insensitive) |
 | `FLUSH_INTERVAL_SECONDS`             | `30`                            | Webhook flush interval                                        |
-| `MESSAGE_AGGREGATION_WINDOW_SECONDS` | `2`                             | Minimum time to collect matching client reports               |
+| `MESSAGE_AGGREGATION_WINDOW_SECONDS` | `6`                             | Minimum time to collect matching client reports               |
 | `MAX_PENDING_MESSAGES`               | `20000`                         | Maximum buffered chat lines                                   |
+
+`rank_emojis.json` maps rank names to Discord custom emoji markup. Rank matching
+ignores case and surrounding whitespace. Missing mappings do not block delivery;
+CC Logger logs one warning per unmapped rank until restart.
+
+```json
+{
+    "owner": "<:owner:123456789012345678>",
+    "deputy owner": "<a:deputy_owner:234567890123456789>"
+}
+```
+
+An empty object disables rank emojis.
 
 ## Makefile
 

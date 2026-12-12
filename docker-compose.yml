@@ -16,6 +16,7 @@ services:
         volumes:
             - ./cc_logger:/app/cc_logger
             - ./tests:/app/tests
+            - ./rank_emojis.json:/app/rank_emojis.json:ro
 
     cc_logger_prod:
         build:
@@ -31,6 +32,8 @@ services:
               target: auth_tokens.json
         ports:
             - "127.0.0.1:${PORT:-8080}:${PORT:-8080}"
+        volumes:
+            - ./rank_emojis.json:/app/rank_emojis.json:ro
         read_only: true
         init: true
         cap_drop:

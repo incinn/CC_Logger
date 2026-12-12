@@ -37,6 +37,56 @@ class TestChatMessage(unittest.TestCase):
         message = ChatMessage.from_payload(make_payload())
 
         self.assertEqual(message.sender, "Player")
+        self.assertIsNone(message.rank)
+
+    def test_reads_rank_from_payload(self) -> None:
+        payload = make_payload()
+        payload["rank"] = "  Owner  "
+
+        message = ChatMessage.from_payload(payload)
+
+        self.assertEqual(message.rank, "Owner")
+
+    def test_format_includes_mapped_rank_emoji_before_sender(self) -> None:
+        payload = make_payload()
+        payload["rank"] = "Owner"
+        message = ChatMessage.from_payload(payload)
+
+        self.assertEqual(
+            message.format_discord(
+                rank_emojis={"owner": "<:owner:123456789012345678>"}
+            ),
+            "<t:1609459200:t> [1] <:owner:123456789012345678> **Player**: Hello\n",
+        )
+
+    def test_format_omits_unmapped_rank_emoji(self) -> None:
+        payload = make_payload()
+        payload["rank"] = "Guest"
+        message = ChatMessage.from_payload(payload)
+
+        self.assertEqual(
+            message.format_discord(rank_emojis={}),
+            "<t:1609459200:t> [1] **Player**: Hello\n",
+        )
+
+    def test_converts_numeric_rank_to_string(self) -> None:
+        payload = make_payload()
+        payload["rank"] = 1
+
+        message = ChatMessage.from_payload(payload)
+
+        self.assertEqual(message.rank, "1")
+
+    def test_ignores_unsupported_rank_type_and_logs_author(self) -> None:
+        payload = make_payload()
+        payload["rank"] = ["owner"]
+
+        with self.assertLogs("cc_logger.chat_message", level="WARNING") as logs:
+            message = ChatMessage.from_payload(payload)
+
+        self.assertIsNone(message.rank)
+        self.assertIn("author='Player'", logs.output[0])
+        self.assertIn("type=list", logs.output[0])
 
     def test_format_uses_discord_localized_timestamp(self) -> None:
         message = ChatMessage.from_payload(make_payload())
@@ -108,6 +158,34 @@ class TestChatMessage(unittest.TestCase):
         self.assertEqual(
             message.format_discord(),
             "-# <t:1609459200:t> [1] LilBuff has joined.\n",
+        )
+
+    def test_formats_runelite_integer_spacer_tags(self) -> None:
+        payload = make_payload()
+        payload["message"] = (
+            "received a drop: <int_0=7><int_0:spacer> x Dragon platelegs"
+            "<int_0=1126104> (<int_0:spacer> coins) from Duke Sucellus."
+        )
+
+        message = ChatMessage.from_payload(payload)
+
+        self.assertEqual(
+            message.message,
+            "received a drop: 7 x Dragon platelegs "
+            "(1,126,104 coins) from Duke Sucellus.",
+        )
+
+    def test_removes_leading_combat_achievement_id(self) -> None:
+        payload = make_payload()
+        payload["message"] = (
+            "CA_ID:520|Bizoro has completed a grandmaster combat task: Mirror Image"
+        )
+
+        message = ChatMessage.from_payload(payload)
+
+        self.assertEqual(
+            message.message,
+            "Bizoro has completed a grandmaster combat task: Mirror Image",
         )
 
     def test_rejects_line_that_cannot_fit_webhook_prefix(self) -> None:
