@@ -1,6 +1,8 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import logging
+import math
 import re
 
 DISCORD_MESSAGE_LIMIT = 2000
@@ -13,6 +15,8 @@ RUNELITE_INTEGER_TAG_PATTERN = re.compile(
 )
 COMBAT_ACHIEVEMENT_ID_PATTERN = re.compile(r"^CA_ID:\d+\|")
 DISCORD_MARKDOWN_CHARACTERS = frozenset(r"\`*_[]()#|<>~")
+
+logger = logging.getLogger(__name__)
 
 
 def _escape_discord_text(text: str) -> str:
@@ -82,10 +86,19 @@ class ChatMessage:
         if not isinstance(payload.get("sender"), str):
             raise ValueError("sender must be a string")
         rank = payload.get("rank")
-        if rank is not None and not isinstance(rank, str):
-            raise ValueError("rank must be a string")
         if isinstance(rank, str):
             rank = rank.strip() or None
+        elif isinstance(rank, int) and not isinstance(rank, bool):
+            rank = str(rank)
+        elif isinstance(rank, float) and math.isfinite(rank):
+            rank = str(rank)
+        elif rank is not None:
+            logger.warning(
+                "Ignoring unsupported clan chat rank type=%s author=%r",
+                type(rank).__name__,
+                payload["sender"],
+            )
+            rank = None
         message = payload.get("message")
         if not isinstance(message, str):
             raise ValueError("message must be a string")
